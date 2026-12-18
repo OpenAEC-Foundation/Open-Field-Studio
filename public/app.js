@@ -33,6 +33,7 @@ class OpenFieldStudio {
 
     async init() {
         this.bindEvents();
+        this._syncAddModeUI();
         this.setDefaultDate();
         await this.loadFromLocalStorage();
         this.validateAndCleanData();
@@ -110,6 +111,7 @@ class OpenFieldStudio {
         // Project tab
         setText('#project-tab > .panel > h2', 'h_project');
         setText('#save-project', 'btn_save_project');
+        setText('#new-project', 'btn_new_project');
         setText('#add-contact-btn', 'btn_add_contact');
         setText('#project-tab > .panel > h2:nth-of-type(2)', 'h_contacts');
 
@@ -202,6 +204,7 @@ class OpenFieldStudio {
         setText('#import-cancel', 'import_close');
         setText('#import-confirm', 'import_confirm_btn');
         setText('#project-import-btn', 'btn_project_import');
+        document.querySelectorAll('.dictate-btn .dictate-label').forEach(l => { l.textContent = this.t(this._rec ? 'dictate_stop' : 'dictate_start'); });
         this.refreshProjectImportBtn();
         const cIntro = document.getElementById('connectors-intro');
         if (cIntro) cIntro.textContent = this.t('connectors_intro');
@@ -216,6 +219,8 @@ class OpenFieldStudio {
         lp('point-deadline','lbl_deadline');
         setText('#cancel-point', 'btn_cancel');
         setText('#delete-point', 'btn_remove');
+        setText('#duplicate-point', 'btn_duplicate');
+        setText('label[for="point-floor"]', 'lbl_plan');
         setText('#save-point', 'btn_save');
         setText('#add-comment-btn', 'btn_send');
         setText('#photo-upload p', 'upload_photos');
@@ -723,6 +728,7 @@ class OpenFieldStudio {
 
         // Project Form
         document.getElementById('save-project').addEventListener('click', () => this.saveProject());
+        document.getElementById('new-project').addEventListener('click', () => this.clearLocalStorage('msg_confirm_new_project'));
         document.getElementById('project-form').addEventListener('input', () => this.autoSaveProject());
 
         // Import modal (bidirectional connectors: ERPNext + n8n)
@@ -791,6 +797,9 @@ class OpenFieldStudio {
 
         // Canvas Tools
         document.getElementById('add-point-btn').addEventListener('click', () => this.toggleAddPointMode());
+        document.getElementById('quick-point-btn').addEventListener('click', () => this.toggleQuickMode());
+        document.getElementById('quick-photo-btn').addEventListener('click', () => this.toggleQuickPhoto());
+        document.querySelectorAll('.dictate-btn').forEach(b => b.addEventListener('click', () => this.toggleDictation(b.dataset.dictate, b)));
         document.getElementById('zoom-in-btn').addEventListener('click', () => this.zoom(0.25));
         document.getElementById('zoom-out-btn').addEventListener('click', () => this.zoom(-0.25));
         document.getElementById('zoom-fit-btn').addEventListener('click', () => this.zoomFit());
@@ -801,6 +810,8 @@ class OpenFieldStudio {
         document.getElementById('cancel-point').addEventListener('click', () => this.closePointModal());
         document.getElementById('save-point').addEventListener('click', () => this.savePoint());
         document.getElementById('delete-point').addEventListener('click', () => this.deletePoint());
+        document.getElementById('duplicate-point').addEventListener('click', () => this.openDuplicateDialog());
+        this._bindPinDrag();
         document.querySelector('#point-modal .modal-overlay').addEventListener('click', () => this.closePointModal());
         document.getElementById('add-comment-btn').addEventListener('click', () => this.addComment());
         document.getElementById('new-comment').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.addComment(); });
@@ -815,7 +826,15 @@ class OpenFieldStudio {
         photoInput.addEventListener('change', (e) => { this.processPhotoFiles(e.target.files); e.target.value = ''; });
 
         // Camera
-        document.getElementById('camera-btn').addEventListener('click', () => this.openCamera());
+        document.getElementById('camera-btn').addEventListener('click', () => { this._itemPhotoIdx = undefined; this._quickTarget = undefined; this.openCamera(); });
+        // Android system-camera result (ticket photo or checklist-item photo)
+        document.getElementById('camera-native-input')?.addEventListener('change', (e) => {
+            // Copy the FileList BEFORE clearing the input: clearing value empties the (live) list in Chromium webviews.
+            const files = Array.from(e.target.files || []); e.target.value = '';
+            if (!files.length) return;
+            if (this._itemPhotoIdx !== undefined) { const idx = this._itemPhotoIdx; this._itemPhotoIdx = undefined; this.uploadItemPhotos(idx, files); }
+            else { const tgt = this._quickTarget; this._quickTarget = undefined; this.processPhotoFiles(files, 'camera', tgt); }
+        });
         document.getElementById('camera-capture').addEventListener('click', () => this.capturePhoto());
         document.getElementById('camera-cancel').addEventListener('click', () => this.closeCamera());
         document.getElementById('camera-modal-close').addEventListener('click', () => this.closeCamera());
@@ -881,8 +900,7 @@ class OpenFieldStudio {
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 this.closePointModal(); this.closePhotoViewer(); this.closeContactModal();
-                this.isAddingPoint = false;
-                document.getElementById('add-point-btn')?.classList.remove('active');
+                this.isAddingPoint = false; this.quickMode = false; this._syncAddModeUI();
             }
         });
     }
@@ -1250,7 +1268,11 @@ class OpenFieldStudio {
         Array.from(files).forEach(file => {
             if (file.type.startsWith('image/')) {
                 const r = new FileReader();
-                r.onload = (e) => { this.floorPlans.push({ id:this.genId(), name:file.name.replace(/\.[^/.]+$/,''), data:e.target.result, type:file.type }); this.renderFloorPlansList(); this.updateFloorPlanSelector(); this.saveToLocalStorage(); };
+                r.onload = async (e) => {
+                    const data = await this._downscaleDataUrl(e.target.result, 2600, 0.85);
+                    this.floorPlans.push({ id:this.genId(), name:file.name.replace(/\.[^/.]+$/,''), data, type: data === e.target.result ? file.type : 'image/jpeg' });
+                    this.renderFloorPlansList(); this.updateFloorPlanSelector(); this.saveToLocalStorage();
+                };
                 r.readAsDataURL(file);
             } else if (file.type === 'application/pdf') this.processPDFFile(file);
         });
@@ -1335,8 +1357,51 @@ class OpenFieldStudio {
     // =====================================================
     toggleAddPointMode() {
         this.isAddingPoint = !this.isAddingPoint;
-        document.getElementById('add-point-btn').classList.toggle('active', this.isAddingPoint);
-        document.getElementById('floor-plan-wrapper').classList.toggle('adding-point', this.isAddingPoint);
+        this.quickMode = false;               // the normal "Ticket toevoegen" mode is never quick
+        this._syncAddModeUI();
+    }
+
+    // Quick mode: every tap on the plan drops a ticket immediately (auto label, no form), and the
+    // mode stays on so a whole walk-through can be marked in seconds. Details can be added later.
+    toggleQuickMode() {
+        if (!this.activeFloorPlanId) { this.showNotification(this.t('msg_select_plan_first'), 'error'); return; }
+        this.quickMode = !this.quickMode;
+        this.isAddingPoint = this.quickMode;
+        this._syncAddModeUI();
+        if (this.quickMode) this.showNotification(this.t('msg_quick_mode_on'), 'info');
+    }
+
+    _syncAddModeUI() {
+        document.getElementById('add-point-btn')?.classList.toggle('active', !!this.isAddingPoint && !this.quickMode);
+        document.getElementById('quick-point-btn')?.classList.toggle('active', !!this.quickMode);
+        document.getElementById('quick-photo-btn')?.classList.toggle('active', this._quickPhotoOn());
+        document.getElementById('floor-plan-wrapper')?.classList.toggle('adding-point', !!this.isAddingPoint);
+    }
+
+    createQuickTicket(x, y) {
+        const label = `${this.t('quick_ticket_prefix')} ${this.tickets.length + 1}`;
+        const now = new Date().toISOString();
+        this.tickets.push({
+            id: this.genId(), floorPlanId: this.activeFloorPlanId, label,
+            description: '', category: 'Bouwkundig', priority: 'medium', severity: 'cosmetic', status: 'open',
+            assignedTo: '', deadline: '', x, y, photos: [], comments: [],
+            history: [{ action: 'Aangemaakt (snel)', date: now }], createdAt: now
+        });
+        this.logActivity(this.tFormat('log_ticket_created', label));
+        this.renderLocationPoints(); this.renderPointsList(); this.saveToLocalStorage();
+        try { navigator.vibrate && navigator.vibrate(30); } catch (_) {}
+        this.showNotification(this.tFormat('msg_quick_ticket_added', label), 'success');
+        if (this._quickPhotoOn()) {
+            this._itemPhotoIdx = undefined;
+            this._quickTarget = this.tickets[this.tickets.length - 1].id;
+            this.openCamera();
+        }
+    }
+
+    _quickPhotoOn() { return localStorage.getItem('ofs_quick_photo') !== '0'; }
+    toggleQuickPhoto() {
+        localStorage.setItem('ofs_quick_photo', this._quickPhotoOn() ? '0' : '1');
+        this._syncAddModeUI();
     }
 
     handleCanvasClick(e) {
@@ -1345,7 +1410,10 @@ class OpenFieldStudio {
         const r = img.getBoundingClientRect();
         const x = ((e.clientX - r.left) / r.width) * 100;
         const y = ((e.clientY - r.top) / r.height) * 100;
-        if (x >= 0 && x <= 100 && y >= 0 && y <= 100) { this.openPointModal(null, x, y); this.toggleAddPointMode(); }
+        if (x >= 0 && x <= 100 && y >= 0 && y <= 100) {
+            if (this.quickMode) { this.createQuickTicket(x, y); }
+            else { this.openPointModal(null, x, y); this.toggleAddPointMode(); }
+        }
     }
 
     openPointModal(pointId = null, x = 0, y = 0) {
@@ -1372,6 +1440,7 @@ class OpenFieldStudio {
             document.getElementById('point-y').value = t.y;
             this.currentPhotos = [...(t.photos || [])];
             delBtn.style.display = 'block';
+            document.getElementById('duplicate-point').style.display = '';
             this.editingPointId = pointId;
             commentsSection.style.display = 'block';
             this.renderComments(t.comments || []);
@@ -1389,23 +1458,84 @@ class OpenFieldStudio {
             document.getElementById('point-x').value = x;
             document.getElementById('point-y').value = y;
             delBtn.style.display = 'none';
+            document.getElementById('duplicate-point').style.display = 'none';
             this.editingPointId = null;
             commentsSection.style.display = 'none';
         }
+        // Floor plan the ticket belongs to (changing it moves the ticket to another plan)
+        const fsel = document.getElementById('point-floor');
+        fsel.innerHTML = this.floorPlans.map(fp => `<option value="${fp.id}">${this.esc(fp.name)}</option>`).join('');
+        const editing = pointId ? this.tickets.find(p => p.id === pointId) : null;
+        fsel.value = (editing ? editing.floorPlanId : this.activeFloorPlanId) || '';
         this.renderPhotoPreview();
         modal.classList.add('active');
         document.getElementById('point-label').focus();
     }
 
-    closePointModal() { document.getElementById('point-modal').classList.remove('active'); this.currentPhotos = []; this.editingPointId = null; }
+    // Speech-to-text into a field via the browser's SpeechRecognition (Chrome/Edge). Not available in
+    // every webview (notably Android WebView) — then we point the user at the keyboard microphone.
+    toggleDictation(targetId, btn) {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+            // No speech recognition in this webview (Android WebView, WebView2): focus the field and point
+            // to the system dictation that DOES work everywhere.
+            const target = document.getElementById(targetId);
+            if (target) target.focus();
+            const ua = navigator.userAgent;
+            const key = /Android/i.test(ua) ? 'dictate_unsupported_android' : /Windows/i.test(ua) ? 'dictate_unsupported_windows' : 'dictate_unsupported';
+            this.showNotification(this.t(key), 'info');
+            return;
+        }
+        if (this._rec) { try { this._rec.stop(); } catch (_) {} return; }
+        const el = document.getElementById(targetId);
+        if (!el) return;
+        const rec = new SR();
+        rec.lang = ({ nl: 'nl-NL', en: 'en-GB', de: 'de-DE', fr: 'fr-FR' })[this.lang] || 'nl-NL';
+        rec.continuous = true;
+        rec.interimResults = true;
+        const base = el.value;
+        const sep = base && !/\s$/.test(base) ? ' ' : '';
+        let finalText = '';
+        rec.onresult = (ev) => {
+            let interim = '';
+            for (let i = ev.resultIndex; i < ev.results.length; i++) {
+                const r = ev.results[i];
+                if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
+            }
+            let text = (finalText + interim).trim();
+            if (!base && text) text = text.charAt(0).toUpperCase() + text.slice(1);
+            el.value = base + sep + text;
+        };
+        rec.onerror = (ev) => {
+            if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') this.showNotification(this.t('dictate_denied'), 'error');
+            else if (ev.error === 'network') this.showNotification(this.t('dictate_network'), 'error');
+            else if (ev.error !== 'no-speech' && ev.error !== 'aborted') this.showNotification(this.tFormat('dictate_error', ev.error), 'error');
+        };
+        rec.onend = () => { this._rec = null; this._setDictateUI(btn, false); };
+        try { rec.start(); this._rec = rec; this._setDictateUI(btn, true); }
+        catch (e) { this._rec = null; this.showNotification(this.t('dictate_unsupported'), 'info'); }
+    }
+    _setDictateUI(btn, on) {
+        if (!btn) return;
+        btn.classList.toggle('active', on);
+        const l = btn.querySelector('.dictate-label');
+        if (l) l.textContent = this.t(on ? 'dictate_stop' : 'dictate_start');
+    }
+
+    closePointModal() { if (this._rec) { try { this._rec.stop(); } catch (_) {} } document.getElementById('point-modal').classList.remove('active'); this.currentPhotos = []; this.editingPointId = null; }
 
     savePoint() {
-        const label = document.getElementById('point-label').value.trim();
-        if (!label) { this.showNotification(this.t('msg_fill_label'), 'error'); return; }
         const existingTicket = this.editingPointId ? this.tickets.find(t => t.id === this.editingPointId) : null;
+        let label = document.getElementById('point-label').value.trim();
+        if (!label) {
+            const desc = document.getElementById('point-description').value.trim();
+            label = desc
+                ? desc.split(/\s+/).slice(0, 6).join(' ').slice(0, 40)
+                : `${this.t('quick_ticket_prefix')} ${existingTicket ? this.tickets.indexOf(existingTicket) + 1 : this.tickets.length + 1}`;
+        }
         const td = {
             id: document.getElementById('point-id').value || this.genId(),
-            floorPlanId: this.activeFloorPlanId, label,
+            floorPlanId: document.getElementById('point-floor').value || this.activeFloorPlanId, label,
             description: document.getElementById('point-description').value,
             category: document.getElementById('point-category').value,
             priority: document.getElementById('point-priority').value,
@@ -1430,6 +1560,119 @@ class OpenFieldStudio {
         this.logActivity(this.editingPointId ? this.tFormat('log_ticket_edited', label) : this.tFormat('log_ticket_created', label));
         this.renderLocationPoints(); this.renderPointsList(); this.saveToLocalStorage(); this.closePointModal();
         this.showNotification(this.t('msg_ticket_saved'), 'success');
+    }
+
+    // ---- Move a ticket: drag its pin on the floor plan (mouse or touch) ----
+    _bindPinDrag() {
+        const container = document.getElementById('location-points');
+        if (!container) return;
+        const THRESHOLD = 6; // px of movement before a press becomes a drag (below that it stays a tap/click)
+        let drag = null;
+
+        container.addEventListener('pointerdown', (e) => {
+            const pin = e.target.closest('.location-point');
+            if (!pin || e.button > 0) return;
+            const t = this.tickets.find(x => x.id === pin.dataset.ticketId);
+            if (!t) return;
+            drag = { pin, t, startX: e.clientX, startY: e.clientY, x0: t.x, y0: t.y, moved: false, id: e.pointerId };
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+            if (!drag.moved) {
+                if (Math.hypot(dx, dy) < THRESHOLD) return;
+                drag.moved = true;
+                drag.pin.classList.add('dragging');
+                try { drag.pin.setPointerCapture(e.pointerId); } catch (_) {}
+            }
+            const r = document.getElementById('floor-plan-image').getBoundingClientRect();
+            if (!r.width || !r.height) return;
+            drag.t.x = Math.max(0, Math.min(100, drag.x0 + (dx / r.width) * 100));
+            drag.t.y = Math.max(0, Math.min(100, drag.y0 + (dy / r.height) * 100));
+            drag.pin.style.left = drag.t.x + '%';
+            drag.pin.style.top = drag.t.y + '%';
+            e.preventDefault();
+        }, { passive: false });
+
+        const end = (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const d = drag; drag = null;
+            if (!d.moved) return;
+            d.pin.classList.remove('dragging');
+            // A drag must not also open the ticket: swallow the click that follows the release.
+            const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+            container.addEventListener('click', swallow, { capture: true, once: true });
+            setTimeout(() => container.removeEventListener('click', swallow, { capture: true }), 400);
+            d.t.history = d.t.history || [];
+            d.t.history.push({ action: 'Verplaatst', date: new Date().toISOString() });
+            this.saveToLocalStorage();
+            this.renderPointsList();
+            this.showNotification(this.t('msg_ticket_moved'), 'success');
+        };
+        window.addEventListener('pointerup', end);
+        window.addEventListener('pointercancel', end);
+    }
+
+    // ---- Duplicate a ticket (choice: with or without photos) ----
+    openDuplicateDialog() {
+        const src = this.tickets.find(t => t.id === this.editingPointId);
+        if (!src) return;
+        const photoCount = (src.photos || []).length;
+        let m = document.getElementById('duplicate-modal');
+        if (!m) {
+            m = document.createElement('div');
+            m.className = 'modal';
+            m.id = 'duplicate-modal';
+            m.innerHTML = `<div class="modal-overlay"></div>
+                <div class="modal-content">
+                    <div class="modal-header"><h3 id="duplicate-modal-title"></h3><button class="modal-close" id="duplicate-modal-close" type="button">&times;</button></div>
+                    <div class="modal-body" id="duplicate-modal-body"></div>
+                    <div class="modal-footer" id="duplicate-modal-footer"></div>
+                </div>`;
+            document.body.appendChild(m);
+            m.querySelector('.modal-overlay').addEventListener('click', () => this.closeDuplicateDialog());
+            m.querySelector('#duplicate-modal-close').addEventListener('click', () => this.closeDuplicateDialog());
+        }
+        m.querySelector('#duplicate-modal-title').textContent = this.t('dup_title');
+        m.querySelector('#duplicate-modal-body').innerHTML = `<p>${this.esc(this.tFormat('dup_question', src.label))}</p>` +
+            (photoCount ? '' : `<p style="font-size:.85rem;color:var(--text-muted,#6b7280);">${this.esc(this.t('dup_no_photos'))}</p>`);
+        const footer = m.querySelector('#duplicate-modal-footer');
+        footer.innerHTML = '';
+        const add = (label, cls, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn ' + cls; b.textContent = label; b.addEventListener('click', fn); footer.appendChild(b); };
+        add(this.t('btn_cancel'), 'btn-secondary', () => this.closeDuplicateDialog());
+        add(this.t('dup_without_photos'), photoCount ? 'btn-secondary' : 'btn-primary', () => this.duplicateTicket(src.id, false));
+        if (photoCount) add(this.tFormat('dup_with_photos', photoCount), 'btn-primary', () => this.duplicateTicket(src.id, true));
+        m.classList.add('active');
+    }
+    closeDuplicateDialog() { document.getElementById('duplicate-modal')?.classList.remove('active'); }
+
+    duplicateTicket(id, withPhotos) {
+        const idx = this.tickets.findIndex(t => t.id === id);
+        if (idx < 0) return;
+        const src = this.tickets[idx];
+        const now = new Date().toISOString();
+        const clamp = v => Math.max(0, Math.min(100, v));
+        const copy = {
+            id: this.genId(), floorPlanId: src.floorPlanId,
+            label: `${src.label} ${this.t('dup_suffix')}`,
+            description: src.description || '', category: src.category, priority: src.priority, severity: src.severity,
+            status: 'open', assignedTo: src.assignedTo || '', deadline: src.deadline || '',
+            // offset a little so the copy's pin does not hide behind the original
+            x: clamp((src.x || 0) + 3), y: clamp((src.y || 0) + 3),
+            // photos: fresh ids and NO blobRef, so the copy gets its own stored blobs (never shared with the original)
+            photos: withPhotos ? (src.photos || []).map(p => { const { blobRef, ...rest } = p; return { ...rest, id: this.genId(), gps: p.gps ? { ...p.gps } : null }; }) : [],
+            comments: [],
+            history: [{ action: `Gedupliceerd van "${src.label}"`, date: now }],
+            createdAt: now
+        };
+        this.tickets.splice(idx + 1, 0, copy);
+        this.logActivity(this.tFormat('log_ticket_created', copy.label));
+        this.renderLocationPoints(); this.renderPointsList(); this.saveToLocalStorage();
+        this.closeDuplicateDialog();
+        this.closePointModal();
+        this.showNotification(this.t('msg_ticket_duplicated'), 'success');
+        this.openPointModal(copy.id); // open the copy straight away so it can be adjusted
     }
 
     async deletePoint() {
@@ -1469,7 +1712,7 @@ class OpenFieldStudio {
         const pts = this.tickets.filter(p => p.floorPlanId === this.activeFloorPlanId);
         const colors = { open:'#D97706', assigned:'#2563EB', completed:'#16A34A', verified:'#71717A', archived:'#A1A1AA' };
         container.innerHTML = pts.map((p, i) => `
-            <div class="location-point" style="left:${p.x}%;top:${p.y}%;" onclick="app.openPointModal('${p.id}')" title="${this.esc(p.label)}">
+            <div class="location-point" data-ticket-id="${p.id}" style="left:${p.x}%;top:${p.y}%;" onclick="app.openPointModal('${p.id}')" title="${this.esc(p.label)}">
                 <svg viewBox="0 0 24 24" fill="${colors[p.status]||'#D97706'}"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
                 <span class="point-label">${i + 1}</span>
             </div>
@@ -1531,22 +1774,82 @@ class OpenFieldStudio {
 
     // Build a photo object with evidentiary metadata (timestamp always, GPS best-effort).
     async buildPhoto(data, name, source) {
-        const gps = await this.getCurrentGPS();
-        return {
+        // Never block on GPS: a slow/denied location prompt used to delay the photo by up to 6 s,
+        // so users tapped repeatedly and nothing seemed to register. Use the cached fix now and
+        // fill it in later if it arrives (persisted at the next save, same object reference).
+        const c = this._gpsCache;
+        const cached = c && (Date.now() - c.at) < 5 * 60 * 1000 ? c.gps : null;
+        const photo = {
             id: this.genId(),
             data, name,
             capturedAt: new Date().toISOString(),
             source: source || 'file',
-            gps: gps || null
+            gps: cached || null
         };
+        if (!cached) {
+            this.getCurrentGPS().then(g => { if (g) photo.gps = g; }).catch(() => {});
+        }
+        return photo;
     }
 
-    processPhotoFiles(files) {
+    // Shrink big camera photos (12 MP+) before they are stored/printed: keeps IndexedDB, reports
+    // and the UI fast. Photos already <= maxSide are returned untouched.
+    _downscaleDataUrl(dataUrl, maxSide = 1920, quality = 0.82) {
+        return new Promise(resolve => {
+            const img = new Image();
+            img.onload = () => {
+                const long = Math.max(img.naturalWidth, img.naturalHeight);
+                if (!long || long <= maxSide) return resolve(dataUrl);
+                const k = maxSide / long;
+                const c = document.createElement('canvas');
+                c.width = Math.round(img.naturalWidth * k);
+                c.height = Math.round(img.naturalHeight * k);
+                c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                try { resolve(c.toDataURL('image/jpeg', quality)); } catch (_) { resolve(dataUrl); }
+            };
+            img.onerror = () => resolve(dataUrl);
+            img.src = dataUrl;
+        });
+    }
+
+    // Grab the current camera frame as a (downscaled) JPEG data URL, or null if the stream has no frames yet.
+    _grabFrame(video, maxSide = 1920, quality = 0.82) {
+        if (!video || !video.videoWidth || !video.videoHeight) return null;
+        const k = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+        const canvas = document.getElementById('camera-canvas');
+        canvas.width = Math.round(video.videoWidth * k);
+        canvas.height = Math.round(video.videoHeight * k);
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', quality);
+    }
+
+    _useNativeCamera() { return /Android/i.test(navigator.userAgent); }
+    _openNativeCamera() {
+        const input = document.getElementById('camera-native-input');
+        if (!input) { document.getElementById('photo-input')?.click(); return; }
+        input.value = '';
+        input.click();
+    }
+
+    // Attach a photo directly to an existing ticket (quick-ticket flow: marker first, details later).
+    _attachPhotoToTicket(ticketId, photo) {
+        const t = this.tickets.find(x => x.id === ticketId);
+        if (!t) return false;
+        if (!t.photos) t.photos = [];
+        t.photos.push(photo);
+        this.saveToLocalStorage();
+        this.renderPointsList();
+        this.showNotification(this.tFormat('msg_quick_photo_added', t.label), 'success');
+        return true;
+    }
+
+    processPhotoFiles(files, source = 'file', targetTicketId = null) {
         Array.from(files).forEach(file => {
             if (!file.type.startsWith('image/')) return;
             const r = new FileReader();
             r.onload = async (e) => {
-                const photo = await this.buildPhoto(e.target.result, file.name, 'file');
+                const photo = await this.buildPhoto(await this._downscaleDataUrl(e.target.result), file.name, source);
+                if (targetTicketId && this._attachPhotoToTicket(targetTicketId, photo)) return;
                 this.currentPhotos.push(photo);
                 this.renderPhotoPreview();
             };
@@ -1596,6 +1899,10 @@ class OpenFieldStudio {
     // =====================================================
     async openCamera() {
         const isApp = !!window.__TAURI_INTERNALS__;
+        this.getCurrentGPS().catch(() => {}); // warm the location fix so the shot itself never waits for it
+        // Android: the system camera app (via <input capture>) is far more reliable than an in-page
+        // getUserMedia stream, which stalled after the permission prompt and dropped taps.
+        if (this._useNativeCamera()) { this._openNativeCamera(); return; }
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             this.showNotification('Camera niet beschikbaar. Gebruik HTTPS of open via bestandskeuze.', 'error');
             document.getElementById('photo-input')?.click();
@@ -1623,6 +1930,7 @@ class OpenFieldStudio {
             this._cameraStream = stream;
             const video = document.getElementById('camera-video');
             video.srcObject = stream;
+            video.play().catch(() => {});
             document.getElementById('camera-modal').classList.add('active');
         } catch (e) {
             console.error('Camera error:', e);
@@ -1641,18 +1949,30 @@ class OpenFieldStudio {
     }
 
     async capturePhoto() {
-        if (this._itemPhotoIdx !== undefined) { this.captureItemPhoto(); this.closeCamera(); return; }
         const video = document.getElementById('camera-video');
-        const canvas = document.getElementById('camera-canvas');
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext('2d').drawImage(video, 0, 0);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        if (!video || !video.videoWidth) { this.showNotification(this.t('msg_camera_not_ready'), 'error'); return; }
+        if (this._capturing) return;               // ignore double-taps within 350 ms
+        this._capturing = true;
+        setTimeout(() => { this._capturing = false; }, 350);
+        // Visual + haptic confirmation that the tap registered
+        video.style.opacity = '0.25';
+        setTimeout(() => { video.style.opacity = ''; }, 120);
+        try { navigator.vibrate && navigator.vibrate(25); } catch (_) {}
+        if (this._itemPhotoIdx !== undefined) { this.captureItemPhoto(); this.closeCamera(); return; }
+        const dataUrl = this._grabFrame(video);
+        if (!dataUrl) { this.showNotification(this.t('msg_camera_not_ready'), 'error'); return; }
         const name = `foto_${new Date().toISOString().slice(11,19).replace(/:/g,'')}.jpg`;
         const photo = await this.buildPhoto(dataUrl, name, 'camera');
+        if (this._quickTarget) {
+            const tgt = this._quickTarget;
+            this._quickTarget = undefined;
+            this._attachPhotoToTicket(tgt, photo);
+            this.closeCamera();
+            return;
+        }
         this.currentPhotos.push(photo);
         this.renderPhotoPreview();
-        this.showNotification(this.t('msg_photo_captured'), 'success');
+        this.showNotification(this.tFormat('msg_photo_n', this.currentPhotos.length), 'success');
     }
 
     async switchCamera() {
@@ -1676,7 +1996,11 @@ class OpenFieldStudio {
             this._cameraStream.getTracks().forEach(t => t.stop());
             this._cameraStream = null;
         }
-        if (!keepModal) document.getElementById('camera-modal').classList.remove('active');
+        if (!keepModal) {
+            document.getElementById('camera-modal').classList.remove('active');
+            this._itemPhotoIdx = undefined; // a cancelled checklist-item shot must not hijack the next ticket photo
+            this._quickTarget = undefined;  // same for a cancelled quick-ticket shot
+        }
     }
 
     // =====================================================
@@ -1898,11 +2222,8 @@ class OpenFieldStudio {
 
     async captureItemPhoto() {
         const video = document.getElementById('camera-video');
-        const canvas = document.getElementById('camera-canvas');
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext('2d').drawImage(video, 0, 0);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        const dataUrl = this._grabFrame(video);
+        if (!dataUrl) { this._itemPhotoIdx = undefined; return; }
         const insp = this.inspections.find(i => i.id === this.currentInspectionId);
         if (insp && this._itemPhotoIdx !== undefined) {
             const item = insp.items[this._itemPhotoIdx];
@@ -1926,7 +2247,7 @@ class OpenFieldStudio {
             if (!file.type.startsWith('image/')) return;
             const r = new FileReader();
             r.onload = async (e) => {
-                const photo = await this.buildPhoto(e.target.result, file.name, 'file');
+                const photo = await this.buildPhoto(await this._downscaleDataUrl(e.target.result), file.name, 'file');
                 item.photos.push(photo);
                 this.saveToLocalStorage();
                 this.renderChecklistExecution();
@@ -2316,7 +2637,10 @@ class OpenFieldStudio {
             apiKeyLabel: 'AppConnector token',
             infoKey: 'pub_info_afas',
             build: (ho) => this._buildAfasPayload(ho),
-            send: async (cfg, payload) => this._httpJson(cfg.endpoint, payload, `AfasToken ${cfg.apiKey}`)
+            send: async (cfg, payload) => this._httpJson(cfg.endpoint, payload, `AfasToken ${cfg.apiKey}`),
+            canImport: true,
+            runImport: (cfg) => this._importFromAfas(cfg),
+            shortLabel: 'AFAS'
         };
         const exact = {
             id: 'exact',
@@ -2326,7 +2650,10 @@ class OpenFieldStudio {
             apiKeyLabel: 'OAuth Bearer-token',
             infoKey: 'pub_info_exact',
             build: (ho) => this._buildExactPayload(ho),
-            send: async (cfg, payload) => this._httpJson(cfg.endpoint, payload, `Bearer ${cfg.apiKey}`)
+            send: async (cfg, payload) => this._httpJson(cfg.endpoint, payload, `Bearer ${cfg.apiKey}`),
+            canImport: true,
+            runImport: (cfg) => this._importFromExact(cfg),
+            shortLabel: 'Exact'
         };
         const swk = {
             id: 'swk',
@@ -2362,7 +2689,10 @@ class OpenFieldStudio {
             apiKeyLabel: 'Bouw7 API-token',
             infoKey: 'pub_info_bouw7',
             build: (ho) => this._buildBouw7Payload(ho),
-            send: async (cfg, payload) => this._httpJson(cfg.endpoint, payload, `Bearer ${cfg.apiKey}`)
+            send: async (cfg, payload) => this._httpJson(cfg.endpoint, payload, `Bearer ${cfg.apiKey}`),
+            canImport: true,
+            runImport: (cfg) => this._importFromBouw7(cfg),
+            shortLabel: 'Bouw7'
         };
         const webhook = {
             id: 'webhook',
@@ -2882,6 +3212,505 @@ class OpenFieldStudio {
         };
     }
 
+    // =====================================================
+    // IMPORT: AFAS Profit, Exact Online, Bouw7  (read-only; project-first like ERPNext)
+    // =====================================================
+    // ---- shared helpers ----
+    // Case-insensitive lookup of the first non-empty value among candidate field names.
+    _rowGet(row, keys) {
+        if (!row || typeof row !== 'object') return '';
+        const low = {};
+        for (const k of Object.keys(row)) low[k.toLowerCase()] = row[k];
+        for (const k of keys) {
+            const v = low[k.toLowerCase()];
+            if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+        }
+        return '';
+    }
+    // The actual (original-case) key of `row` matching one of `keys`, or ''.
+    _rowKey(row, keys) {
+        if (!row || typeof row !== 'object') return '';
+        const orig = {};
+        for (const k of Object.keys(row)) orig[k.toLowerCase()] = k;
+        for (const k of keys) { const hit = orig[k.toLowerCase()]; if (hit) return hit; }
+        return '';
+    }
+    _mimeFromName(name) {
+        const m = (name || '').toLowerCase().match(/\.(png|jpe?g|gif|webp|svg|pdf)$/);
+        if (!m) return '';
+        return { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf' }[m[1]];
+    }
+    _isDrawingName(name) { return /\.(png|jpe?g|gif|webp|svg|pdf)$/i.test(name || ''); }
+    // "Hoofdstraat" + "12" + "a" -> "Hoofdstraat 12a" (leaves a street that already contains a number alone)
+    _joinAddress(street, nr, add) {
+        street = (street || '').trim();
+        if (!street) return '';
+        if (/\d/.test(street) || !nr) return street;
+        return `${street} ${nr}${add ? (/^\d/.test(add) ? '-' : '') + add : ''}`.trim();
+    }
+    // Authenticated GET that returns a data: URL. Handles raw binaries, JSON wrappers holding a
+    // base64 string (AFAS fileconnector) and plain base64 text bodies (Bouw7 as_base64).
+    async _authedDataUrl(url, authHeader, nameHint) {
+        const headers = {};
+        if (authHeader) headers['Authorization'] = authHeader;
+        const res = await this._netFetch(url, { method: 'GET', headers });
+        if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.status = res.status; throw e; }
+        const ct = ((res.headers && res.headers.get && res.headers.get('content-type')) || '').toLowerCase();
+        const b64re = /^[A-Za-z0-9+/=\r\n]{40,}$/;
+        const finish = (b64, mime) => {
+            const m = (mime && /^(image\/|application\/pdf)/.test(mime)) ? mime : this._mimeFromName(nameHint);
+            if (!m) throw new Error('unsupported file type');
+            return `data:${m};base64,${b64.replace(/\s+/g, '')}`;
+        };
+        if (ct.includes('json') || ct.startsWith('text/')) {
+            const txt = (await res.text()).trim();
+            if (b64re.test(txt)) return finish(txt, '');
+            let j; try { j = JSON.parse(txt); } catch { throw new Error('unexpected response'); }
+            let best = '', mime = '';
+            const walk = (o) => {
+                if (typeof o === 'string') { if (o.length > best.length && b64re.test(o)) best = o; }
+                else if (o && typeof o === 'object') {
+                    for (const [k, v] of Object.entries(o)) {
+                        if (typeof v === 'string' && /mime|content.?type/i.test(k)) mime = v;
+                        walk(v);
+                    }
+                }
+            };
+            walk(j);
+            if (!best) throw new Error('no file data in response');
+            return finish(best, mime);
+        }
+        const blob = await res.blob();
+        const mime = (blob.type && /^(image\/|application\/pdf)/.test(blob.type)) ? blob.type : this._mimeFromName(nameHint);
+        if (!mime) throw new Error('unsupported file type');
+        const typed = blob.type === mime ? blob : new Blob([blob], { type: mime });
+        return new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result);
+            r.onerror = reject;
+            r.readAsDataURL(typed);
+        });
+    }
+
+    // Optional-step wrapper: failures are logged and replaced by a fallback, except
+    // authentication errors (401/403), which must reach the user instead of a silently partial import.
+    _softStep(tag, p, fallback) {
+        return p.catch(err => {
+            if (err && (err.status === 401 || err.status === 403)) throw err;
+            console.warn(`${tag} failed:`, err);
+            return fallback;
+        });
+    }
+
+    // ---- AFAS Profit ----
+    // AFAS "GetConnectors" are tenant-defined (names + field ids differ per customer), so the
+    // user picks which connector holds projects / debtors / contacts / attachments (discovered via
+    // /metainfo, remembered per role), and the rows are mapped with tolerant field-name lists.
+    _afasAuth(cfg) {
+        const k = (cfg.apiKey || '').trim();
+        if (/^AfasToken\s+/i.test(k)) return 'AfasToken ' + k.replace(/^AfasToken\s+/i, '');
+        if (k.startsWith('<token>')) return 'AfasToken ' + btoa(k);
+        let enc = false;
+        try { enc = atob(k).trim().startsWith('<token>'); } catch { /* not base64 */ }
+        return 'AfasToken ' + (enc ? k : btoa(`<token><version>1</version><data>${k}</data></token>`));
+    }
+    _afasBase(cfg) {
+        const e = cfg.endpoint || '';
+        if (e.includes('<')) return '';
+        const m = e.match(/^(https?:\/\/[^?#]*?\/profitrestservices)/i);
+        if (m) return m[1];
+        const o = e.match(/^(https?:\/\/[^/]+)/i);
+        return o ? o[1] + '/profitrestservices' : '';
+    }
+    async _afasRows(base, auth, connector, filter, max = 2000) {
+        const take = Math.min(500, max), out = [];
+        for (let skip = 0; skip < max; skip += take) {
+            const p = { skip: String(skip), take: String(take) };
+            if (filter?.field) { p.filterfieldids = filter.field; p.filtervalues = String(filter.value); p.operatortypes = '1'; }
+            const j = await this._httpJsonGet(`${base}/connectors/${encodeURIComponent(connector)}?${new URLSearchParams(p)}`, auth);
+            const rows = Array.isArray(j) ? j : (j?.rows || j?.Rows || []);
+            out.push(...rows);
+            if (rows.length < take) break;
+        }
+        return out;
+    }
+    // Rows of `connector` that belong to `value`: server-side filter when the id field can be
+    // recognised from the first row, otherwise a bounded client-side filter.
+    async _afasRowsFor(base, auth, connector, idKeys, value) {
+        const peek = await this._afasRows(base, auth, connector, null, 1);
+        if (!peek.length) return [];
+        const field = this._rowKey(peek[0], idKeys);
+        if (field) return this._afasRows(base, auth, connector, { field, value });
+        const all = await this._afasRows(base, auth, connector, null, 2000);
+        return all.filter(r => idKeys.some(k => this._rowGet(r, [k]) === String(value)));
+    }
+    async _afasConnectorChoice(base, auth, role, promptKey, optional) {
+        const store = this._afasStoreKey(base, role);
+        let saved = '';
+        try { saved = localStorage.getItem(store) || ''; } catch { /* storage blocked */ }
+        if (saved === '-') return optional ? '' : null;
+        if (saved) return saved;
+        if (!this._afasMeta) {
+            const meta = await this._httpJsonGet(`${base}/metainfo`, auth);
+            const list = meta?.getConnectors || meta?.GetConnectors || meta?.connectors || [];
+            this._afasMeta = list.map(c => typeof c === 'string' ? { id: c, description: '' } : { id: c.id || c.Id || c.name, description: c.description || c.Description || '' }).filter(c => c.id);
+        }
+        if (!this._afasMeta.length) throw new Error(this.t('import_afas_no_connectors'));
+        const items = this._afasMeta.map(c => ({ id: c.id, label: c.id, hint: c.description }));
+        if (optional) items.unshift({ id: '__skip__', label: this.t('import_skip_step') });
+        const pick = await this._awaitImportPicker(items, promptKey);
+        if (!pick) return null;
+        const val = pick === '__skip__' ? '' : pick;
+        try { localStorage.setItem(store, val || '-'); } catch { /* storage blocked */ }
+        return val;
+    }
+    _afasStoreKey(base, role) {
+        let h = 0;
+        for (const ch of base) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        return `ofs_afas_conn_${h.toString(36)}_${role}`;
+    }
+    _afasForget(base, role) { try { localStorage.removeItem(this._afasStoreKey(base, role)); } catch { /* ignore */ } }
+
+    async _importFromAfas(cfg) {
+        const base = this._afasBase(cfg);
+        if (!base) throw new Error(this.t('import_bad_endpoint'));
+        const auth = this._afasAuth(cfg);
+        // A failing optional connector is forgotten (so the next import asks again) unless it was an auth problem.
+        const soft = (label, p, fb, role) => this._softStep(`AFAS ${label}`, p.catch(err => { if (role && err.status !== 401 && err.status !== 403) this._afasForget(base, role); throw err; }), fb);
+        this._afasMeta = null;
+
+        this._setImportStatus(this.t('import_fetching_projects'));
+        const projConn = await this._afasConnectorChoice(base, auth, 'projects', 'import_afas_pick_projects', false);
+        if (!projConn) return null;
+        let projRows;
+        try { projRows = await this._afasRows(base, auth, projConn, null, 5000); }
+        catch (e) { if (e.status !== 401 && e.status !== 403) this._afasForget(base, 'projects'); throw e; }
+        if (!projRows.length) { this._afasForget(base, 'projects'); throw new Error(this.t('import_no_projects')); }
+
+        const ID = ['ProjectId', 'Project', 'Projectnummer', 'ProjectCode', 'ProjectNr', 'Code', 'Id'];
+        const NAME = ['Description', 'Omschrijving', 'ProjectName', 'Projectnaam', 'Name', 'Naam'];
+        const DEBT = ['DebtorId', 'DebtorNr', 'Debiteurnummer', 'Debiteur', 'BcCo', 'CustomerId', 'Klantnummer', 'Klant'];
+        const DEBT_NAME = ['DebtorName', 'Debiteurnaam', 'CustomerName', 'Klantnaam', 'OrganisationName', 'Organisatie'];
+        const pick = await this._awaitImportPicker(projRows.map((r, i) => ({
+            id: String(i),
+            label: this._rowGet(r, NAME) || this._rowGet(r, ID) || `#${i + 1}`,
+            hint: [this._rowGet(r, ID), this._rowGet(r, DEBT_NAME) || this._rowGet(r, DEBT)].filter(Boolean).join(' · ')
+        })), 'import_pick_project');
+        if (!pick) return null;
+        const prow = projRows[Number(pick)];
+        const projId = this._rowGet(prow, ID);
+        const debtorId = this._rowGet(prow, DEBT);
+
+        this._setImportStatus(this.t('import_fetching_details'));
+        // Optional connectors (customer data, contacts, attachments) — each can be skipped.
+        let debtor = {}, contactRows = [], fileRows = [];
+        if (debtorId) {
+            const c = await this._afasConnectorChoice(base, auth, 'debtors', 'import_afas_pick_debtors', true);
+            if (c === null) return null;
+            if (c) {
+                const rows = await soft('debtor', this._afasRowsFor(base, auth, c, ['DebtorId', 'DebtorNr', 'Debiteurnummer', 'Debiteur', 'BcCo', 'Number', 'Nummer', 'Id'], debtorId), [], 'debtors');
+                debtor = rows[0] || {};
+            }
+            const cc = await this._afasConnectorChoice(base, auth, 'contacts', 'import_afas_pick_contacts', true);
+            if (cc === null) return null;
+            if (cc) contactRows = await soft('contacts', this._afasRowsFor(base, auth, cc, ['DebtorId', 'DebtorNr', 'Debiteurnummer', 'Debiteur', 'BcCoOrg', 'BcCo', 'OrganisationId', 'Organisation', 'Organisatie'], debtorId), [], 'contacts');
+        }
+        if (projId) {
+            const fc = await this._afasConnectorChoice(base, auth, 'files', 'import_afas_pick_files', true);
+            if (fc === null) return null;
+            if (fc) fileRows = await soft('files', this._afasRowsFor(base, auth, fc, ['ProjectId', 'Project', 'Projectnummer', 'ProjectCode', 'SubjectId', 'Id'], projId), [], 'files');
+        }
+
+        const street = this._rowGet(debtor, ['Street', 'Straat', 'Ad', 'Address', 'Adres']) || this._rowGet(prow, ['Street', 'Straat', 'Address', 'Adres']);
+        const nr = this._rowGet(debtor, ['HouseNumber', 'Huisnummer', 'HmNr', 'Nr']) || this._rowGet(prow, ['HouseNumber', 'Huisnummer']);
+        const nrAdd = this._rowGet(debtor, ['HouseNumberAddition', 'Toevoeging', 'HmAd']) || this._rowGet(prow, ['HouseNumberAddition', 'Toevoeging']);
+        const clientName = this._rowGet(debtor, ['Name', 'Naam', 'DebtorName', 'Debiteurnaam', 'OrganisationName']) || this._rowGet(prow, DEBT_NAME) || debtorId;
+
+        const files = fileRows.map(r => {
+            const guid = this._rowGet(r, ['Guid', 'FileId', 'FileGuid', 'Code', 'Id']);
+            const name = this._rowGet(r, ['FileName', 'Filename', 'Bestandsnaam', 'Name', 'Naam']);
+            if (!guid || !this._isDrawingName(name)) return null;
+            // AFAS wants the ORIGINAL file name, URL-encoded, with "_" written as "_5f".
+            return { name, url: `${base}/fileconnector/${encodeURIComponent(guid)}/${encodeURIComponent(name).replace(/_/g, '_5f')}` };
+        }).filter(Boolean);
+
+        return {
+            project: {
+                name: this._rowGet(prow, NAME) || projId,
+                number: projId,
+                client: clientName,
+                address: this._joinAddress(street, nr, nrAdd),
+                postalCode: this._rowGet(debtor, ['ZipCode', 'Zip', 'Postcode', 'ZpCd']) || this._rowGet(prow, ['ZipCode', 'Postcode']),
+                city: this._rowGet(debtor, ['City', 'Plaats', 'Woonplaats', 'Rs']) || this._rowGet(prow, ['City', 'Plaats'])
+            },
+            contacts: contactRows.map(r => ({
+                name: this._rowGet(r, ['Name', 'FullName', 'Naam', 'Contactpersoon', 'Person'])
+                    || [this._rowGet(r, ['FirstName', 'Voornaam']), this._rowGet(r, ['LastName', 'Achternaam'])].filter(Boolean).join(' '),
+                role: this._rowGet(r, ['Function', 'Functie', 'JobTitle', 'ViFu']) || 'Contactpersoon',
+                company: clientName,
+                email: this._rowGet(r, ['Email', 'EmAd', 'Mail', 'EmailAddress', 'E-mail']),
+                phone: this._rowGet(r, ['Phone', 'Telephone', 'Telefoon', 'TeNr', 'MobilePhone', 'Mobiel', 'MbNr'])
+            })).filter(c => c.name),
+            floorPlans: files,
+            _fetchBinary: (url) => this._authedDataUrl(url, auth, decodeURIComponent((url.split('/').pop() || '').replace(/_5f/g, '_'))),
+            _meta: projId ? { connector: 'afas', doctype: 'Project', id: projId, base } : null
+        };
+    }
+
+    // ---- Exact Online ----
+    _exactAuth(cfg) { return 'Bearer ' + (cfg.apiKey || '').trim().replace(/^Bearer\s+/i, ''); }
+    async _exactGet(url, auth) {
+        try { return await this._httpJsonGet(url, auth); }
+        catch (e) {
+            if (e.status === 401) { const x = new Error(this.t('import_exact_token_expired')); x.status = 401; throw x; }
+            throw e;
+        }
+    }
+    _exactUnwrap(j) {
+        const d = j?.d;
+        if (!d) return [];
+        return Array.isArray(d) ? d : (d.results || [d]);
+    }
+    // Follows d.__next (page size is 60); stops at a foreign origin so the token never leaves Exact.
+    async _exactList(url, auth, maxPages = 20) {
+        const out = [];
+        let origin = '';
+        try { origin = new URL(url).origin; } catch { /* invalid */ }
+        let next = url;
+        for (let i = 0; i < maxPages && next; i++) {
+            const j = await this._exactGet(next, auth);
+            const d = j?.d;
+            out.push(...(Array.isArray(d) ? d : (d?.results || [])));
+            next = d?.__next || null;
+            if (next) { try { if (new URL(next).origin !== origin) break; } catch { break; } }
+        }
+        return out;
+    }
+    async _importFromExact(cfg) {
+        const ep = cfg.endpoint || '';
+        const om = ep.match(/^(https?:\/\/[^/]+)/i);
+        if (!om || ep.includes('<klant>')) throw new Error(this.t('import_bad_endpoint'));
+        const origin = om[1];
+        const auth = this._exactAuth(cfg);
+        const soft = (label, p, fb) => this._softStep(`Exact ${label}`, p, fb);
+        const isGuid = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+        // Division: from the endpoint (…/api/v1/<division>/…) or via current/Me.
+        let division = (ep.match(/\/api\/v1\/(\d+)\//) || [])[1];
+        if (!division) {
+            this._setImportStatus(this.t('import_fetching_projects'));
+            const me = await this._exactGet(`${origin}/api/v1/current/Me?$select=CurrentDivision`, auth);
+            division = this._exactUnwrap(me)[0]?.CurrentDivision;
+            if (!division) throw new Error(this.t('import_exact_no_division'));
+        }
+        const api = `${origin}/api/v1/${division}`;
+        const guidFilter = (field, id) => `$filter=${encodeURIComponent(`${field} eq guid'${id}'`)}`;
+
+        this._setImportStatus(this.t('import_fetching_projects'));
+        let projects = await soft('projects', this._exactList(`${api}/project/Projects?$select=ID,Code,Description,Account,AccountName&$orderby=Code`, auth), []);
+        let chosen = null, accountId = null;
+        if (projects.length) {
+            const pick = await this._awaitImportPicker(projects.map(p => ({
+                id: p.ID, label: p.Description || p.Code || p.ID,
+                hint: [p.Code, p.AccountName].filter(Boolean).join(' · ')
+            })), 'import_pick_project');
+            if (!pick) return null;
+            chosen = projects.find(p => p.ID === pick);
+            accountId = isGuid(chosen?.Account) ? chosen.Account : null;
+        } else {
+            // No Projects module (or none defined): customer-based fallback, like ERPNext.
+            this._setImportStatus(this.t('import_fetching_customers'));
+            const accounts = await this._exactList(`${api}/crm/Accounts?$select=ID,Name,Code,Email&$orderby=Name`, auth, 10);
+            if (!accounts.length) throw new Error(this.t('import_no_customers'));
+            const pick = await this._awaitImportPicker(accounts.map(a => ({ id: a.ID, label: a.Name || a.Code, hint: a.Email || a.Code || '' })));
+            if (!pick) return null;
+            accountId = isGuid(pick) ? pick : null;
+        }
+
+        this._setImportStatus(this.t('import_fetching_details'));
+        const [acc, contacts, docs] = await Promise.all([
+            accountId ? soft('account', this._exactGet(`${api}/crm/Accounts(guid'${accountId}')?$select=ID,Name,AddressLine1,Postcode,City`, auth).then(j => this._exactUnwrap(j)[0] || {}), {}) : Promise.resolve({}),
+            accountId ? soft('contacts', this._exactList(`${api}/crm/Contacts?${guidFilter('Account', accountId)}&$select=ID,FullName,FirstName,LastName,JobTitleDescription,Email,BusinessEmail,Phone,Mobile,BusinessPhone,BusinessMobile`, auth, 5), []) : Promise.resolve([]),
+            chosen && isGuid(chosen.ID) ? soft('documents', this._exactList(`${api}/documents/Documents?${guidFilter('Project', chosen.ID)}&$select=ID,Subject`, auth, 3), []) : Promise.resolve([])
+        ]);
+
+        // Attachments: one request per document (kept low — Exact allows ~60 calls/minute).
+        const files = [], byUrl = new Map();
+        for (const d of docs.filter(x => isGuid(x.ID)).slice(0, 25)) {
+            const atts = await soft('attachments', this._exactList(`${api}/documents/DocumentAttachments?${guidFilter('Document', d.ID)}&$select=ID,FileName,Url`, auth, 1), []);
+            for (const a of atts) {
+                if (!a.Url || !this._isDrawingName(a.FileName)) continue;
+                // Only follow attachment URLs on the Exact host itself (https) — never a foreign origin.
+                try { const u = new URL(a.Url); if (u.origin !== origin || u.protocol !== 'https:') continue; } catch { continue; }
+                files.push({ name: a.FileName, url: a.Url });
+                byUrl.set(a.Url, { id: a.ID, name: a.FileName });
+            }
+        }
+        const fetchBinary = async (u) => {
+            const info = byUrl.get(u) || {};
+            let sameOrigin = false;
+            try { sameOrigin = new URL(u).origin === origin; } catch { /* invalid */ }
+            try {
+                return await this._authedDataUrl(u + (u.includes('?') ? '&' : '?') + 'Download=1', sameOrigin ? auth : null, info.name);
+            } catch (e) {
+                // Fallback: the base64 Attachment property of a single attachment.
+                if (!isGuid(info.id)) throw e;
+                const j = await this._exactGet(`${api}/documents/DocumentAttachments(guid'${info.id}')?$select=Attachment`, auth);
+                const b64 = this._exactUnwrap(j)[0]?.Attachment;
+                const mime = this._mimeFromName(info.name);
+                if (!b64 || !mime) throw e;
+                return `data:${mime};base64,${b64}`;
+            }
+        };
+
+        const clientName = acc.Name || chosen?.AccountName || '';
+        return {
+            project: {
+                name: chosen ? (chosen.Description || chosen.Code) : '',
+                number: chosen ? (chosen.Code || '') : '',
+                client: clientName,
+                address: acc.AddressLine1 || '',
+                postalCode: acc.Postcode || '',
+                city: acc.City || ''
+            },
+            contacts: contacts.map(c => ({
+                name: c.FullName || [c.FirstName, c.LastName].filter(Boolean).join(' '),
+                role: c.JobTitleDescription || 'Contactpersoon',
+                company: clientName,
+                email: c.Email || c.BusinessEmail || '',
+                phone: c.Phone || c.Mobile || c.BusinessPhone || c.BusinessMobile || ''
+            })).filter(c => c.name),
+            floorPlans: files,
+            _fetchBinary: fetchBinary,
+            _meta: chosen ? { connector: 'exact', doctype: 'Project', id: chosen.Code || chosen.ID, base: api } : null
+        };
+    }
+
+    // ---- Bouw7 (API "heimdall"; documented only via an unofficial SDK, so parsing is tolerant) ----
+    _bouw7Base(cfg) {
+        const e = cfg.endpoint || '';
+        const m = e.match(/^(https?:\/\/[^/]+)/i);
+        if (!m || /<|api\.bouw7\.nl/i.test(e)) return 'https://heimdall.bouw7.nl';
+        return m[1];
+    }
+    _bouw7AuthHeader(cfg) {
+        const t = (cfg.apiKey || '').trim().replace(/^Bearer\s+/i, '');
+        return this._bouw7Raw ? t : 'Bearer ' + t;
+    }
+    // GET with the documented "Bearer <token>"; if that is rejected, retry with the bare token
+    // (the SDK says the prefix is optional) and remember what worked.
+    async _bouw7Get(base, cfg, path) {
+        this._bouw7Raw = this._bouw7Raw || false;
+        try { return await this._httpJsonGet(base + path, this._bouw7AuthHeader(cfg)); }
+        catch (e) {
+            if (e.status === 401 && !this._bouw7Raw) {
+                this._bouw7Raw = true;
+                try { return await this._httpJsonGet(base + path, this._bouw7AuthHeader(cfg)); }
+                catch (e2) { this._bouw7Raw = false; if (e2.status === 401) { const x = new Error(this.tFormat('import_auth_failed', 401)); x.status = 401; throw x; } throw e2; }
+            }
+            if (e.status === 401 || e.status === 403) { const x = new Error(this.tFormat('import_auth_failed', e.status)); x.status = e.status; throw x; }
+            throw e;
+        }
+    }
+    _bouw7Items(j) { return Array.isArray(j) ? j : (j?.items || j?.data || j?.results || []); }
+    async _bouw7List(base, cfg, path, hql, max = 1000) {
+        const out = [];
+        const limit = 200;
+        for (let off = 0; off < max; off += limit) {
+            const q = `${hql ? hql + ' ' : ''}LIMIT ${limit} OFFSET ${off}`;
+            const j = await this._bouw7Get(base, cfg, `${path}?q=${encodeURIComponent(q)}`);
+            const items = this._bouw7Items(j);
+            out.push(...items);
+            const count = typeof j?.count === 'number' ? j.count : null;
+            if (!items.length || (count !== null ? off + items.length >= count : items.length < limit)) break;
+        }
+        return out;
+    }
+    async _importFromBouw7(cfg) {
+        const base = this._bouw7Base(cfg);
+        if (!cfg.apiKey) throw new Error(this.t('wb_missing_creds'));
+        this._bouw7Raw = false; // start every import with the documented "Bearer <token>" form
+        const soft = (label, p, fb) => this._softStep(`Bouw7 ${label}`, p, fb);
+        const isId = (v) => /^\d+$/.test(String(v));
+
+        this._setImportStatus(this.t('import_fetching_projects'));
+        const projects = await this._bouw7List(base, cfg, '/list/projects', 'SORT(name, ASC)');
+        if (!projects.length) throw new Error(this.t('import_no_projects'));
+        const numOf = (p) => p.full_project_number || p.project_number || '';
+        const pick = await this._awaitImportPicker(projects.map(p => ({
+            id: String(p.id),
+            label: p.name || numOf(p) || String(p.id),
+            hint: [numOf(p), p.contact?.name, p.city].filter(Boolean).join(' · ')
+        })), 'import_pick_project');
+        if (!pick) return null;
+        if (!isId(pick)) throw new Error(this.t('import_bad_endpoint'));
+        const listItem = projects.find(p => String(p.id) === pick) || {};
+
+        this._setImportStatus(this.t('import_fetching_details'));
+        const detail = await soft('project', this._bouw7Get(base, cfg, `/project/${encodeURIComponent(pick)}`), null) || listItem;
+        const contact = detail.contact || listItem.contact || {};
+        let cust = {};
+        if (isId(contact.id) && !(detail.street_name || listItem.street_name)) {
+            cust = await soft('contact', this._bouw7Get(base, cfg, `/contact/${encodeURIComponent(contact.id)}`), {}) || {};
+        }
+        const src = (detail.street_name || detail.zip_code || detail.city) ? detail : (listItem.street_name || listItem.zip_code || listItem.city) ? listItem : cust;
+        const clientName = contact.name || cust.name || '';
+
+        // Contacts: persons of the customer + the project's own contact person.
+        let persons = [];
+        if (isId(contact.id)) {
+            persons = this._bouw7Items(await soft('contact persons', this._bouw7Get(base, cfg, `/list/contact-persons?q=${encodeURIComponent(`contact.id = ${contact.id} LIMIT 100`)}`), []));
+        }
+        const cp = detail.contact_person;
+        const mapPerson = (p) => ({
+            name: [p.first_name, p.last_name].filter(Boolean).join(' ') || p.name || p.full_name || '',
+            role: p.job_title || 'Contactpersoon',
+            company: clientName,
+            email: p.email_address || p.email || '',
+            phone: p.phone_number || p.mobile_phone_number || p.phone || ''
+        });
+        const contacts = [...(cp && typeof cp === 'object' ? [cp] : []), ...persons].map(mapPerson).filter(c => c.name);
+
+        // Files: Bouw7 has no endpoint that lists a project's files, so probe the likely ones.
+        const files = [];
+        const candidates = [
+            `/list/project-files?q=${encodeURIComponent(`project.id = ${pick} LIMIT 100`)}`,
+            `/project/${encodeURIComponent(pick)}/files`
+        ];
+        let fileItems = [];
+        for (const path of candidates) {
+            const got = this._bouw7Items(await soft('files', this._bouw7Get(base, cfg, path), []));
+            if (got.length) { fileItems = got; break; }
+        }
+        for (const it of fileItems.slice(0, 60)) {
+            let name = it.name || it.file?.name || it.file_name || '';
+            let uri = it.file?.uri || it.uri || it.hash || '';
+            if (!uri && it.id) {
+                const meta = await soft('file meta', this._bouw7Get(base, cfg, `/project/file/${encodeURIComponent(it.id)}`), null);
+                uri = meta?.file?.uri || '';
+                name = name || meta?.name || '';
+            }
+            if (!uri) continue;
+            if (name && /\.[a-z0-9]{2,4}$/i.test(name) && !this._isDrawingName(name)) continue; // known non-drawing
+            files.push({ name: name || 'Bijlage', url: `${base}/storage/${encodeURIComponent(uri)}/download` });
+        }
+
+        return {
+            project: {
+                name: detail.name || listItem.name || '',
+                number: numOf(detail) || numOf(listItem),
+                client: clientName,
+                address: this._joinAddress(src.street_name, src.house_number),
+                postalCode: src.zip_code || '',
+                city: src.city || ''
+            },
+            contacts,
+            floorPlans: files,
+            _fetchBinary: (url) => this._authedDataUrl(url, this._bouw7AuthHeader(cfg), files.find(f => f.url === url)?.name),
+            _meta: { connector: 'bouw7', doctype: 'Project', id: String(pick), base }
+        };
+    }
+
     // Importable + configured connectors (used by the Project-tab shortcut button).
     _importableConnectors() {
         this._pubMigrateLegacy();
@@ -3087,7 +3916,9 @@ class OpenFieldStudio {
             if (src.city) p.city = src.city;
             if (src.contactPerson) p.contactPerson = src.contactPerson;
             // Remember the source ERP project so saves can flow back automatically.
-            if (data._meta?.id) {
+            const linkable = data._meta?.id && typeof this._connectorGet(data._meta.connector).backSync === 'function';
+            if (data._meta?.id && !linkable) delete p.erpRef; // imported from a read-only source: no (stale) link
+            if (linkable) {
                 p.erpRef = {
                     connector: data._meta.connector, doctype: data._meta.doctype,
                     id: data._meta.id, base: data._meta.base,
@@ -3439,6 +4270,7 @@ class OpenFieldStudio {
 
     async exportHTML() {
         const type = document.querySelector('input[name="export-type"]:checked').value;
+        await this._prepareReportAssets();
         let html;
         if (type === 'handover') {
             const hoId = document.getElementById('export-handover-id').value;
@@ -3453,6 +4285,7 @@ class OpenFieldStudio {
 
     async exportPDF() {
         const type = document.querySelector('input[name="export-type"]:checked').value;
+        await this._prepareReportAssets();
         let html;
         if (type === 'handover') {
             const hoId = document.getElementById('export-handover-id').value;
@@ -3460,35 +4293,44 @@ class OpenFieldStudio {
         } else {
             html = this.generateFullReport();
         }
-        // Inject an auto-print snippet that fires once fonts and images are ready.
-        // Uses window.print() so the user picks "Save as PDF" from the native dialog.
-        const autoPrint = `<script>(function(){
-            function ready(){ try { window.focus(); window.print(); } catch(e){} }
-            function whenImages(cb){
-                var imgs = Array.from(document.images);
-                if (!imgs.length) return cb();
-                var left = imgs.length;
-                var done = function(){ if (--left <= 0) cb(); };
-                imgs.forEach(function(img){
-                    if (img.complete) done();
-                    else { img.addEventListener('load', done); img.addEventListener('error', done); }
-                });
-            }
-            if (document.fonts && document.fonts.ready) {
-                document.fonts.ready.then(function(){ whenImages(function(){ setTimeout(ready, 100); }); });
-            } else {
-                window.addEventListener('load', function(){ whenImages(function(){ setTimeout(ready, 100); }); });
-            }
-        })();<\/script></body>`;
-        const printable = html.replace('</body>', autoPrint);
-        const w = window.open('', '_blank');
-        if (!w) {
+        // Print via a hidden iframe instead of window.open(): popups are blocked in the
+        // Tauri desktop webview. The user picks "Save as PDF" in the native print dialog.
+        const old = document.getElementById('ofs-print-frame');
+        if (old) old.remove();
+        const iframe = document.createElement('iframe');
+        iframe.id = 'ofs-print-frame';
+        iframe.setAttribute('aria-hidden', 'true');
+        iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+        document.body.appendChild(iframe);
+        const win = iframe.contentWindow;
+        const doc = win.document;
+        doc.open();
+        doc.write(html);
+        doc.close();
+
+        const waitImages = () => new Promise(resolve => {
+            const imgs = Array.from(doc.images);
+            if (!imgs.length) return resolve();
+            let left = imgs.length;
+            const done = () => { if (--left <= 0) resolve(); };
+            imgs.forEach(img => {
+                if (img.complete) done();
+                else { img.addEventListener('load', done); img.addEventListener('error', done); }
+            });
+            setTimeout(resolve, 8000); // never hang on a broken image
+        });
+        try {
+            await waitImages();
+            if (doc.fonts && doc.fonts.ready) await doc.fonts.ready;
+            await new Promise(r => setTimeout(r, 150));
+            win.focus();
+            win.print();
+        } catch (e) {
+            console.error('PDF print failed', e);
             this.showNotification(this.t('msg_popup_blocked'), 'error');
-            return;
         }
-        w.document.open();
-        w.document.write(printable);
-        w.document.close();
+        // Remove the frame after printing so it doesn't linger.
+        setTimeout(() => iframe.remove(), 60000);
     }
 
     // =====================================================
@@ -3647,6 +4489,58 @@ class OpenFieldStudio {
         return new Blob([...parts, ...central, eocd], { type: 'application/zip' });
     }
 
+    // Burn the numbered ticket pins INTO the floor-plan image (canvas). The previous approach overlaid
+    // absolutely-positioned SVG pins with CSS, which vanished in print/PDF output and had no numbers.
+    // Prepare everything the report embeds. Photos are shrunk to thumbnail size first: the report
+    // only shows them small, but embedding full-resolution camera photos (several MB each) made
+    // "afdrukvoorbereiding" take minutes and the print dialog sluggish.
+    async _prepareReportAssets() {
+        this.showNotification(this.t('msg_report_preparing'), 'info');
+        await new Promise(r => setTimeout(r, 30)); // let the toast paint before the heavy work
+        this._reportMaps = {};
+        this._reportPhotos = {};
+        if (document.getElementById('include-map').checked) await this._prepareReportMaps();
+        if (document.getElementById('include-photos').checked) {
+            const photos = this.tickets.flatMap(t => t.photos || []).filter(ph => ph && ph.data);
+            let i = 0;
+            const worker = async () => {
+                while (i < photos.length) {
+                    const ph = photos[i++];
+                    this._reportPhotos[ph.id] = await this._downscaleDataUrl(ph.data, 900, 0.75);
+                }
+            };
+            await Promise.all([worker(), worker(), worker(), worker()]);
+        }
+    }
+
+    async _prepareReportMaps() {
+        this._reportMaps = {};
+        const colors = { open: '#D97706', assigned: '#2563EB', completed: '#16A34A', verified: '#71717A', archived: '#A1A1AA' };
+        for (const fp of this.floorPlans) {
+            const pts = this.tickets.filter(t => t.floorPlanId === fp.id);
+            if (!pts.length || !fp.data) continue;
+            try {
+                const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = fp.data; });
+                const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+                const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+                const c = document.createElement('canvas'); c.width = w; c.height = h;
+                const g = c.getContext('2d');
+                g.drawImage(img, 0, 0, w, h);
+                const r = Math.max(14, Math.round(Math.min(w, h) * 0.02));
+                pts.forEach((p, i) => {
+                    const x = (p.x / 100) * w, y = (p.y / 100) * h;
+                    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
+                    g.fillStyle = colors[p.status] || '#D97706'; g.fill();
+                    g.lineWidth = Math.max(2, r * 0.18); g.strokeStyle = '#fff'; g.stroke();
+                    g.fillStyle = '#fff'; g.font = `bold ${Math.round(r * 1.05)}px Arial, sans-serif`;
+                    g.textAlign = 'center'; g.textBaseline = 'middle';
+                    g.fillText(String(i + 1), x, y + 1);
+                });
+                this._reportMaps[fp.id] = c.toDataURL('image/jpeg', 0.88);
+            } catch (e) { console.warn('report map render failed', fp.name, e); }
+        }
+    }
+
     generateFullReport() {
         const incPhotos = document.getElementById('include-photos').checked;
         const incMap = document.getElementById('include-map').checked;
@@ -3669,7 +4563,7 @@ ${this.project.surveyor?`<div class="meta-item"><label>Opgenomen door</label><sp
 ${this.floorPlans.map(fp => {
     const pts = byFloor[fp.id] || [];
     return `<div class="section"><h3>${this.esc(fp.name)}</h3>
-    ${incMap?`<div style="position:relative;display:inline-block;max-width:100%;margin-bottom:1rem;"><img src="${fp.data}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);">
+    ${incMap&&this._reportMaps&&this._reportMaps[fp.id]?`<div style="margin-bottom:1rem;"><img src="${this._reportMaps[fp.id]}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);"></div>`:incMap?`<div style="position:relative;display:inline-block;max-width:100%;margin-bottom:1rem;"><img src="${fp.data}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);">
     ${pts.map((p,i)=>`<div style="position:absolute;left:${p.x}%;top:${p.y}%;width:24px;height:24px;transform:translate(-50%,-100%);"><svg viewBox="0 0 24 24" fill="${{open:'#D97706',assigned:'#2563EB',completed:'#16A34A',verified:'#71717A'}[p.status]||'#D97706'}"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"/></svg></div>`).join('')}
     </div>`:''}
     ${pts.length?pts.map((p,i)=>`<div class="ticket-card"><div class="ticket-header"><strong>${i+1}. ${this.esc(p.label)}</strong><span class="ticket-badge tb-${p.status}">${this.statusLabel(p.status)}</span></div>
@@ -3680,7 +4574,7 @@ ${this.floorPlans.map(fp => {
         if (ph.capturedAt) { const d = new Date(ph.capturedAt); if (!isNaN(d.getTime())) meta.push(d.toLocaleString('nl-NL')); }
         if (ph.gps) meta.push(`${ph.gps.lat.toFixed(5)}, ${ph.gps.lon.toFixed(5)}`);
         const cap = meta.length ? `<div class="photo-cap">${this.esc(meta.join(' · '))}</div>` : '';
-        return `<figure class="photo-fig"><img src="${ph.data}">${cap}</figure>`;
+        return `<figure class="photo-fig"><img src="${(this._reportPhotos&&this._reportPhotos[ph.id])||ph.data}">${cap}</figure>`;
     }).join('')}</div>`:''}
     </div>`).join(''):'<p style="color:var(--gray);">Geen tickets</p>'}
     </div>`;
@@ -3988,7 +4882,12 @@ ${(ho.signatures||[]).map(s=>`<div class="sig-block"><p><strong>${this.esc(s.nam
             if (isBlob) {
                 if (!node.blobRef) node.blobRef = 'b_' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
                 out.blobRef = node.blobRef;
-                pending.push(this._blobPut(node.blobRef, node.data));
+                if (!this._blobWritten) this._blobWritten = new Set();
+                if (!this._blobWritten.has(node.blobRef)) {
+                    this._blobWritten.add(node.blobRef); // mark now so concurrent saves don't double-write
+                    const ref = node.blobRef;
+                    pending.push(this._blobPut(ref, node.data).catch(err => { this._blobWritten.delete(ref); throw err; }));
+                }
             }
             return out;
         }
@@ -4001,7 +4900,10 @@ ${(ho.signatures||[]).map(s=>`<div class="sig-block"><p><strong>${this.esc(s.nam
         if (Array.isArray(node)) { await Promise.all(node.map(v => this._hydrateBlobs(v))); return; }
         if (node && typeof node === 'object') {
             if (node.blobRef && typeof node.data !== 'string') {
-                try { const d = await this._blobGet(node.blobRef); if (d) node.data = d; }
+                try {
+                    const d = await this._blobGet(node.blobRef);
+                    if (d) { node.data = d; if (!this._blobWritten) this._blobWritten = new Set(); this._blobWritten.add(node.blobRef); }
+                }
                 catch (e) { console.warn('blob resolve failed', node.blobRef, e); }
             }
             for (const k of Object.keys(node)) await this._hydrateBlobs(node[k]);
@@ -4053,11 +4955,11 @@ ${(ho.signatures||[]).map(s=>`<div class="sig-block"><p><strong>${this.esc(s.nam
         } catch(err) { console.error('localStorage load error:', err); localStorage.removeItem('openFieldStudio'); }
     }
 
-    async clearLocalStorage() {
-        const ok = await this.asyncConfirm(this.t('msg_confirm_clear'));
+    async clearLocalStorage(confirmKey = 'msg_confirm_clear') {
+        const ok = await this.asyncConfirm(this.t(confirmKey));
         if (!ok) return;
         localStorage.removeItem('openFieldStudio');
-        try { await this._blobClearAll(); } catch (e) { console.warn('IDB clear failed', e); }
+        try { await this._blobClearAll(); this._blobWritten = new Set(); } catch (e) { console.warn('IDB clear failed', e); }
         this.project = { name:'',number:'',client:'',contactPerson:'',address:'',postalCode:'',city:'',surveyDate:'',surveyor:'',description:'',notes:'',bagData:null };
         this.contacts = []; this.floorPlans = []; this.tickets = []; this.inspections = []; this.handovers = []; this.activityLog = [];
         this.activeFloorPlanId = null;

@@ -227,6 +227,75 @@ Language preference is auto-detected from the browser/OS and persisted in localS
 
 ## Changelog
 
+### v0.4.12
+
+- Importeren uit AFAS Profit, Exact Online en Bouw7 (project, klant, contacten, tekeningen); AFAS: kies zelf de GetConnectors; Exact: token ±10 min geldig; Bouw7: best-effort (API niet openbaar gedocumeerd)
+
+### v0.4.11
+
+- Project-tab: knoppen Nieuw, Opslaan en Openen bovenaan het formulier (nieuw: leeg project starten)
+
+### v0.4.10
+
+- **Tickets dupliceren** — knop 'Dupliceren' in het ticketvenster met keuze 'Met foto's' of 'Zonder foto's'. De kopie krijgt de naam '… (kopie)', status Open, een iets verschoven pin en (bij 'met foto's') eigen kopieën van de foto's; opmerkingen worden niet meegenomen. De kopie opent direct om aan te passen.
+- **Tickets verplaatsen** — sleep een pin op de plattegrond (muis of vinger) om het ticket te verplaatsen; een korte tik opent het ticket nog steeds. Via de nieuwe keuzelijst 'Plattegrond' in het ticketvenster verplaats je een ticket naar een andere plattegrond. Een verplaatsing komt in de ticketgeschiedenis.
+
+### v0.4.9
+
+- Testrelease voor de update-chip en het bijwerken op Android (alleen versienummer gewijzigd).
+
+### v0.4.8
+
+- **Fix: update-melding ontbrak op Android en in de webversie** — de update-badge en het klikbare versienummer zaten in de titelbalk, die op Android en in de webversie verborgen is. Er staat nu een versie-chip in de werkbalk (naast thema/taal) die op elk platform zichtbaar is: `v0.4.8`, oranje met `⬆ v…` zodra er een nieuwere versie is; klikken opent de update-dialoog.
+
+### v0.4.7
+
+- Testrelease voor Android-updates over een bestaande installatie (alleen versienummer gewijzigd).
+
+### v0.4.6
+
+- **Android: vaste signeersleutel** — de release-workflow tekent de APK nu met één vaste sleutel (repo-secrets ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD) in plaats van bij elke build een nieuwe aan te maken. Daardoor kan Android een nieuwe versie over een geïnstalleerde heen installeren. **Eenmalig:** wie nog een oudere APK (met een wisselende sleutel) heeft, moet die één keer verwijderen (exporteer eerst je projecten); vanaf deze versie werken updates gewoon.
+
+### v0.4.5
+
+- Testrelease voor het automatisch bijwerken (alleen versienummer gewijzigd).
+
+### v0.4.4
+
+- **Automatisch bijwerken (Windows)** — 'Bijwerken' in de update-dialoog downloadt nu zelf het installatiebestand (met voortgangsbalk), controleert de digitale handtekening (alleen 'Impertio Studio B.V.'), installeert op de achtergrond en start de app opnieuw op. Alleen officiële release-installers van dit project worden geaccepteerd; bij een installatie voor alle gebruikers, bij een fout of op andere platformen valt de app terug op de handmatige download.
+- Nieuwe Rust-module src-tauri/src/updater.rs (commando install_update).
+
+### v0.4.3
+
+- Testrelease voor de update-functie (alleen versienummer gewijzigd).
+
+### v0.4.2
+
+- **Fix: Android-foto's werden niet ingeladen** — na het maken van een foto met de systeemcamera werd het invoerveld leeggemaakt voordat de bestanden waren uitgelezen, waardoor (in Chromium-webviews) de bestandslijst leeg was en de foto nooit in het ticket kwam. Bestanden worden nu eerst gekopieerd.
+- **Snelle tickets met direct een foto** — na een snelle marker opent meteen de camera en wordt de foto aan dat ticket gehangen (details vul je later in). Aan/uit met de knop "Foto erbij" in de plattegrondwerkbalk (standaard aan). Een geannuleerde camera laat geen verdwaalde koppeling achter.
+- **Inspreken**: waar de webview geen spraakherkenning heeft selecteert de knop het tekstveld en wijst naar de dictering die wél werkt — Windows-toets + H (Windows) of het microfoon-icoon op het toetsenbord (Android).
+
+### v0.4.1
+
+- **Update-controle met "Bijwerken"** — klik op het versienummer in de titelbalk (of op de oranje update-badge) voor een dialoog: je ziet of je de nieuwste versie hebt, kunt opnieuw controleren en bij een nieuwe versie met één klik bijwerken. Windows/Linux/Android openen het juiste installatiebestand uit de release in de systeembrowser; de webversie laadt zichzelf opnieuw. De app controleert bij het starten en daarna elke 6 uur.
+- **Veel snellere afdrukvoorbereiding** — foto's worden voor het rapport verkleind (miniaturen) in plaats van op volle camera-resolutie ingebed; 12 foto's van samen ~7 MB geven nu een rapport van <1 MB. Er verschijnt een "Rapport voorbereiden…"-melding.
+- **Snellere opslag met veel foto's** — bij elke opslag werden alle foto's en plattegronden opnieuw naar de lokale opslag geschreven (31 foto's = 31 schrijfacties per tik). Nu worden alleen nieuwe bestanden geschreven (0 bij een gewone opslag, 1 bij één nieuwe foto). Plattegronden uit camerafoto's/grote scans worden bovendien verkleind (lange zijde max. 2600 px).
+- Nieuwe plugin `tauri-plugin-opener` om downloads in de systeembrowser te openen.
+
+### v0.4.0
+
+Veldwerk-verbeteringen op basis van gebruik op locatie.
+
+- **Project openen staat nu op de Project-tab** (naast "Project Opslaan") in plaats van onder Export.
+- **Foto's maken op Android** — op Android opent "Maak foto met camera" nu de systeem-camera-app (betrouwbaarder dan de in-pagina camerastream die na de toestemming haperde). Foto's verschijnen direct: de GPS-lookup blokkeert niet meer (tot 6 s wachten gaf het gevoel dat taps niet registreerden). Grote camerafoto's worden verkleind (max 1920 px), dubbele taps worden genegeerd, de camera geeft haptische/visuele bevestiging en een melding als de stream nog niet klaar is.
+- **Ticketpunten zichtbaar in afdruk/PDF** — de genummerde pinnen worden nu in de plattegrond zelf getekend (canvas) in plaats van met CSS eroverheen gelegd, zodat ze altijd meekomen bij afdrukken en nummers overeenkomen met de ticketlijst.
+- **Snelle tickets** — knop "Snel plaatsen" in de plattegrondwerkbalk: elke tik op de plattegrond zet direct een ticket ("Punt 1", "Punt 2", …) zonder formulier; de modus blijft aan tot je stopt (Esc of dezelfde knop). In het gewone ticketformulier mag het label nu leeg blijven (wordt afgeleid van de beschrijving of genummerd).
+- **Tickets inspreken** — microfoonknop "Inspreken" bij de beschrijving zet gesproken tekst om in tekst (browser-spraakherkenning, taal volgt de app-taal). Waar de webview dit niet ondersteunt (o.a. Android WebView) krijg je een tip om de microfoon van het toetsenbord te gebruiken.
+
+### v0.3.9
+
+- **Fix PDF-export in de desktop-app** — "Popup geblokkeerd" is opgelost: het rapport wordt nu via een verborgen iframe geprint. Kies in het printvenster "Opslaan als PDF".
+
 ### v0.3.6
 
 - **Terug-sync is nu connector-generiek** — de automatische opslag bij het gekoppelde bronproject is een registry-capability (`backSync`) geworden in plaats van ERPNext-specifiek. Nu ondersteund:

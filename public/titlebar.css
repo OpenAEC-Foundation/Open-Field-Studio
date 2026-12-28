@@ -21,8 +21,8 @@ body {
 
 /* Hidden by default — shown only on desktop Tauri via JS (.tauri-desktop class on body) */
 .title-bar {
-  background: linear-gradient(to bottom, #44444C 0%, #36363E 100%);
-  border-bottom: 1px solid rgba(217, 119, 6, 0.25);
+  background: linear-gradient(to bottom, #44444C 0%, #1C1917 100%);
+  border-bottom: 1px solid rgba(240, 140, 10, 0.25);
   padding: 0;
   display: none;
   align-items: center;
@@ -43,7 +43,7 @@ body.tauri-desktop .title-bar {
 
 /* App toolbar - logo + name row below titlebar, above tabs */
 .app-toolbar {
-  background: var(--deep-forge, #36363E);
+  background: var(--deep-forge, #1C1917);
   padding: 8px 16px 4px;
   flex-shrink: 0;
   display: flex;
@@ -55,7 +55,7 @@ body.tauri-desktop .title-bar {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--construction-amber, #D97706);
+  color: var(--theme-accent-tint, var(--construction-amber, #B45309));
 }
 
 .app-toolbar .logo h1 {
@@ -83,15 +83,15 @@ body.tauri-desktop .title-bar {
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 6px;
-  color: #FAFAF9;
+  color: #FAF4EA;
   cursor: pointer;
   transition: all 0.15s;
   padding: 0;
 }
 
 .theme-toggle-btn:hover {
-  background: rgba(217, 119, 6, 0.15);
-  border-color: rgba(217, 119, 6, 0.4);
+  background: rgba(240, 140, 10, 0.15);
+  border-color: rgba(240, 140, 10, 0.4);
 }
 
 /* Tab strip - sits between titlebar and content, visually attached */
@@ -99,13 +99,13 @@ body.tauri-desktop .title-bar {
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  background: var(--deep-forge, #36363E);
+  background: var(--deep-forge, #1C1917);
   padding: 0 12px;
   flex-shrink: 0;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  border-bottom: 2px solid var(--construction-amber, #D97706);
+  border-bottom: 2px solid var(--construction-amber, #F08C0A);
 }
 
 .tab-strip::-webkit-scrollbar { display: none; }
@@ -117,7 +117,7 @@ body.tauri-desktop .title-bar {
   padding: 7px 14px;
   border: none;
   background: transparent;
-  color: var(--scaffold-gray, #A1A1AA);
+  color: var(--scaffold-gray, #8A7B69);
   font-family: var(--font-body, 'Inter', sans-serif);
   font-size: 0.82rem;
   font-weight: 500;
@@ -138,9 +138,9 @@ body.tauri-desktop .title-bar {
 }
 
 .tab-strip .nav-btn.active {
-  background: var(--background, #FAFAF9);
-  color: var(--text-primary, #36363E);
-  border-bottom: 2px solid var(--background, #FAFAF9);
+  background: var(--background, #FAF4EA);
+  color: var(--text-primary, #1C1917);
+  border-bottom: 2px solid var(--background, #FAF4EA);
   font-weight: 600;
 }
 
@@ -152,9 +152,9 @@ body.tauri-desktop .title-bar {
 
 /* Dark theme: active tab matches dark background */
 [data-theme="dark"] .tab-strip .nav-btn.active {
-  background: var(--background, #1a1a22);
-  color: var(--text-primary, #FAFAF9);
-  border-bottom-color: var(--background, #1a1a22);
+  background: var(--background, #171412);
+  color: var(--text-primary, #EDE4D8);
+  border-bottom-color: var(--background, #171412);
 }
 
 /* Hide the old app-header since we replaced it */
@@ -227,21 +227,21 @@ body.tauri-desktop .title-bar {
   border: none;
   border-radius: 3px;
   cursor: pointer;
-  color: #FAFAF9;
+  color: #FAF4EA;
   padding: 0;
   transition: background 0.1s;
 }
 
 .quick-access-btn:hover {
-  background: rgba(217, 119, 6, 0.2);
+  background: rgba(240, 140, 10, 0.2);
 }
 
 .quick-access-btn:active {
-  background: rgba(217, 119, 6, 0.35);
+  background: rgba(240, 140, 10, 0.35);
 }
 
 .quick-access-btn:disabled {
-  color: rgba(250, 250, 249, 0.35);
+  color: rgba(237, 228, 216, 0.35);
   cursor: default;
 }
 
@@ -276,14 +276,14 @@ body.tauri-desktop .title-bar {
   font-family: 'Space Grotesk', sans-serif;
   font-size: 12px;
   font-weight: 600;
-  color: #FAFAF9;
+  color: #FAF4EA;
   letter-spacing: -0.01em;
 }
 
 .title-bar-version {
   font-family: 'Inter', sans-serif;
   font-size: 10px;
-  color: rgba(250, 250, 249, 0.45);
+  color: rgba(237, 228, 216, 0.45);
   font-weight: 500;
 }
 
@@ -299,7 +299,7 @@ body.tauri-desktop .title-bar {
   height: 32px;
   border: none;
   background: transparent;
-  color: #FAFAF9;
+  color: #FAF4EA;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -333,7 +333,7 @@ body.tauri-desktop .title-bar {
   gap: 4px;
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #FAFAF9;
+  color: #FAF4EA;
   font-family: 'Inter', sans-serif;
   font-size: 11px;
   font-weight: 600;
@@ -345,13 +345,13 @@ body.tauri-desktop .title-bar {
 }
 
 .tb-lang-toggle:hover {
-  background: rgba(217, 119, 6, 0.15);
-  border-color: rgba(217, 119, 6, 0.4);
+  background: rgba(240, 140, 10, 0.15);
+  border-color: rgba(240, 140, 10, 0.4);
 }
 
 .tb-lang-toggle.open {
-  background: rgba(217, 119, 6, 0.2);
-  border-color: rgba(217, 119, 6, 0.5);
+  background: rgba(240, 140, 10, 0.2);
+  border-color: rgba(240, 140, 10, 0.5);
 }
 
 .tb-lang-toggle svg:first-child {
@@ -363,7 +363,7 @@ body.tauri-desktop .title-bar {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
-  background: #2A2A32;
+  background: #1C1917;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 6px;
   padding: 4px;
@@ -389,7 +389,7 @@ body.tauri-desktop .title-bar {
   width: 100%;
   background: transparent;
   border: none;
-  color: rgba(250, 250, 249, 0.8);
+  color: rgba(237, 228, 216, 0.8);
   font-family: 'Inter', sans-serif;
   font-size: 12px;
   padding: 6px 10px;
@@ -400,13 +400,13 @@ body.tauri-desktop .title-bar {
 }
 
 .tb-lang-option:hover {
-  background: rgba(217, 119, 6, 0.15);
-  color: #FAFAF9;
+  background: rgba(240, 140, 10, 0.15);
+  color: #FAF4EA;
 }
 
 .tb-lang-option.active {
-  background: rgba(217, 119, 6, 0.2);
-  color: #D97706;
+  background: rgba(240, 140, 10, 0.2);
+  color: #B45309;
 }
 
 .tb-lang-code {
@@ -430,12 +430,12 @@ body.tauri-desktop .title-bar {
   height: 24px;
   min-height: 24px;
   flex-shrink: 0;
-  background: var(--deep-forge, #36363E);
+  background: var(--deep-forge, #1C1917);
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   padding: 0 12px;
   font-family: var(--font-body, 'Inter', sans-serif);
   font-size: 11px;
-  color: rgba(250, 250, 249, 0.6);
+  color: rgba(237, 228, 216, 0.6);
   user-select: none;
 }
 
@@ -459,7 +459,7 @@ body.tauri-desktop .title-bar {
 
 #sb-project {
   font-weight: 600;
-  color: rgba(250, 250, 249, 0.8);
+  color: rgba(237, 228, 216, 0.8);
   max-width: 200px;
 }
 
@@ -577,12 +577,12 @@ body.tauri-mobile .main-content {
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 6px;
-  color: rgba(250, 250, 249, 0.75);
+  color: rgba(237, 228, 216, 0.75);
   font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.15s;
 }
-.app-update-chip:hover { background: rgba(217, 119, 6, 0.15); border-color: rgba(217, 119, 6, 0.4); color: #fff; }
-.app-update-chip.has-update { background: #D97706; border-color: #D97706; color: #fff; }
+.app-update-chip:hover { background: rgba(240, 140, 10, 0.15); border-color: rgba(240, 140, 10, 0.4); color: #fff; }
+.app-update-chip.has-update { background: #F08C0A; border-color: #F08C0A; color: var(--theme-accent-text, #1C1917); }

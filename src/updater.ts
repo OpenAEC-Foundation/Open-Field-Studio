@@ -170,7 +170,7 @@ export function renderUpdateBadge(status: UpdateStatus) {
         badge = document.createElement('button');
         badge.id = 'title-bar-update-badge';
         badge.type = 'button';
-        badge.style.cssText = 'margin-left:0.75rem;padding:0.15rem 0.5rem;background:#d97706;color:#fff;font-size:0.7rem;font-weight:600;border:0;border-radius:4px;cursor:pointer;-webkit-app-region:no-drag;';
+        badge.style.cssText = 'margin-left:0.75rem;padding:0.15rem 0.5rem;background:#F08C0A;color:#1C1917;font-size:0.7rem;font-weight:600;border:0;border-radius:4px;cursor:pointer;-webkit-app-region:no-drag;';
         badge.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); void openUpdateDialog(); });
         host.appendChild(badge);
     }
